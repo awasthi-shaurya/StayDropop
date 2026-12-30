@@ -15,9 +15,10 @@ export async function GET(
   const supabase = await createClient();
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (authError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -26,18 +27,26 @@ export async function GET(
     .select("*")
     .or(`id.eq.${id},booking_code.eq.${id}`)
     .eq("user_id", user.id)
-    .single();
+    .maybeSingle();
 
-  if (error || !booking) {
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  if (!booking) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const { data: history } = await supabase
+  const { data: history, error: historyError } = await supabase
     .from("booking_price_checks")
     .select("*")
     .eq("booking_id", booking.id)
     .eq("user_id", user.id)
     .order("created_at", { ascending: false });
+
+  if (historyError) {
+    return NextResponse.json({ error: historyError.message }, { status: 500 });
+  }
 
   return NextResponse.json({ booking, history: history ?? [] });
 }
@@ -55,15 +64,16 @@ export async function PATCH(
   const supabase = await createClient();
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (authError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const body = await request.json();
   const allowedStatus = ["Active", "Paused", "Completed"];
-  if (body.status && !allowedStatus.includes(body.status)) {
+  if (!body.status || !allowedStatus.includes(body.status)) {
     return NextResponse.json({ error: "Invalid status" }, { status: 422 });
   }
 
@@ -76,10 +86,14 @@ export async function PATCH(
     .or(`id.eq.${id},booking_code.eq.${id}`)
     .eq("user_id", user.id)
     .select()
-    .single();
+    .maybeSingle();
 
-  if (error || !data) {
-    return NextResponse.json({ error: error?.message ?? "Not found" }, { status: 404 });
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  if (!data) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
   return NextResponse.json({ booking: data });
@@ -98,20 +112,26 @@ export async function DELETE(
   const supabase = await createClient();
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (authError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("bookings")
     .delete()
     .or(`id.eq.${id},booking_code.eq.${id}`)
-    .eq("user_id", user.id);
+    .eq("user_id", user.id)
+    .select("id");
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  if (!data || data.length === 0) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
   return NextResponse.json({ deleted: true });

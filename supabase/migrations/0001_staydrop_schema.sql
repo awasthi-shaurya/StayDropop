@@ -19,16 +19,47 @@ ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Users can view own profile"
   ON public.profiles FOR SELECT
+  TO authenticated
   USING (auth.uid() = id);
 
 CREATE POLICY "Users can update own profile"
   ON public.profiles FOR UPDATE
+  TO authenticated
   USING (auth.uid() = id)
   WITH CHECK (auth.uid() = id);
 
-CREATE POLICY "Users can insert own profile"
-  ON public.profiles FOR INSERT
-  WITH CHECK (auth.uid() = id);
+-- Column-level restriction: users cannot update age/guardian/consent fields
+REVOKE UPDATE ON public.profiles FROM authenticated, anon;
+GRANT UPDATE (full_name, email, updated_at) ON public.profiles TO authenticated;
+
+-- Trigger defense-in-depth on profiles
+CREATE OR REPLACE FUNCTION public.guard_profile_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF auth.role() IN ('authenticated', 'anon') THEN
+    IF TG_OP = 'INSERT' THEN
+      NEW.guardian_consent := FALSE;
+    ELSIF TG_OP = 'UPDATE' THEN
+      IF NEW.is_under_18 IS DISTINCT FROM OLD.is_under_18
+         OR NEW.guardian_email IS DISTINCT FROM OLD.guardian_email
+         OR NEW.guardian_consent IS DISTINCT FROM OLD.guardian_consent THEN
+        RAISE EXCEPTION 'Insufficient privilege to modify age or guardian consent fields'
+          USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_guard_profile_columns ON public.profiles;
+CREATE TRIGGER trg_guard_profile_columns
+  BEFORE INSERT OR UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.guard_profile_columns();
 
 -- 2. Notification Preferences
 CREATE TABLE IF NOT EXISTS public.notification_preferences (
@@ -44,18 +75,23 @@ ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Users can view own notification preferences"
   ON public.notification_preferences FOR SELECT
+  TO authenticated
   USING (auth.uid() = user_id);
 
-CREATE POLICY "Users can upsert own notification preferences"
+CREATE POLICY "Users can insert own notification preferences"
   ON public.notification_preferences FOR INSERT
+  TO authenticated
   WITH CHECK (auth.uid() = user_id);
 
 CREATE POLICY "Users can update own notification preferences"
   ON public.notification_preferences FOR UPDATE
+  TO authenticated
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
--- Auto-provision profile + notification_preferences on auth.users insert
+-- Auto-provision profile + notification_preferences on auth.users insert.
+-- Sign-up may record is_under_18 and guardian_email, but guardian_consent is ALWAYS FALSE
+-- until a verified server-side consent flow completes.
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -69,8 +105,8 @@ BEGIN
     COALESCE(NEW.raw_user_meta_data->>'full_name', split_part(NEW.email, '@', 1)),
     NEW.email,
     COALESCE((NEW.raw_user_meta_data->>'is_under_18')::boolean, FALSE),
-    NEW.raw_user_meta_data->>'guardian_email',
-    COALESCE((NEW.raw_user_meta_data->>'guardian_consent')::boolean, FALSE)
+    NULLIF(TRIM(COALESCE(NEW.raw_user_meta_data->>'guardian_email', '')), ''),
+    FALSE
   )
   ON CONFLICT (id) DO NOTHING;
 
@@ -151,6 +187,7 @@ ALTER TABLE public.saved_hotels ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Users manage own saved hotels"
   ON public.saved_hotels FOR ALL
+  TO authenticated
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
@@ -167,10 +204,13 @@ ALTER TABLE public.saved_searches ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Users manage own saved searches"
   ON public.saved_searches FOR ALL
+  TO authenticated
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
 -- 5. Tracked Bookings & IST Price History
+-- Unknown cancellation_fee_inr is NULL (real 0 is 0).
+-- New bookings have NULL latest_verified_inr until the first server check.
 CREATE TABLE IF NOT EXISTS public.bookings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   booking_code TEXT NOT NULL,
@@ -205,9 +245,69 @@ ALTER TABLE public.bookings ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Users manage own bookings"
   ON public.bookings FOR ALL
+  TO authenticated
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
+-- Column-level restriction: users cannot directly update server-owned price/saving/status fields
+REVOKE UPDATE ON public.bookings FROM authenticated, anon;
+GRANT UPDATE (
+  hotel_name,
+  stay_dates,
+  checkin_date,
+  checkout_date,
+  nights,
+  room_category,
+  meal_plan,
+  booked_source,
+  booked_inr,
+  cancellation_fee_inr,
+  cancellation_note,
+  status,
+  document_path,
+  updated_at
+) ON public.bookings TO authenticated;
+
+-- Trigger defense-in-depth on bookings: protect server-owned fields on INSERT & UPDATE
+CREATE OR REPLACE FUNCTION public.guard_booking_server_fields()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF auth.role() IN ('authenticated', 'anon') THEN
+    IF TG_OP = 'INSERT' THEN
+      NEW.latest_verified_inr := NULL;
+      NEW.drop_inr := NULL;
+      NEW.saved_inr := NULL;
+      NEW.last_check_ist := 'Pending 18:00 IST';
+      NEW.next_check_ist := '18:00 IST';
+      NEW.is_delayed := FALSE;
+      NEW.delay_message := NULL;
+    ELSIF TG_OP = 'UPDATE' THEN
+      IF NEW.latest_verified_inr IS DISTINCT FROM OLD.latest_verified_inr
+         OR NEW.drop_inr IS DISTINCT FROM OLD.drop_inr
+         OR NEW.saved_inr IS DISTINCT FROM OLD.saved_inr
+         OR NEW.last_check_ist IS DISTINCT FROM OLD.last_check_ist
+         OR NEW.next_check_ist IS DISTINCT FROM OLD.next_check_ist
+         OR NEW.is_delayed IS DISTINCT FROM OLD.is_delayed
+         OR NEW.delay_message IS DISTINCT FROM OLD.delay_message THEN
+        RAISE EXCEPTION 'Insufficient privilege to modify server-owned booking fields'
+          USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_guard_booking_server_fields ON public.bookings;
+CREATE TRIGGER trg_guard_booking_server_fields
+  BEFORE INSERT OR UPDATE ON public.bookings
+  FOR EACH ROW EXECUTE FUNCTION public.guard_booking_server_fields();
+
+-- Price Checks: users can ONLY read their own; only service_role writes them
 CREATE TABLE IF NOT EXISTS public.booking_price_checks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   booking_id UUID NOT NULL REFERENCES public.bookings(id) ON DELETE CASCADE,
@@ -222,12 +322,14 @@ CREATE TABLE IF NOT EXISTS public.booking_price_checks (
 
 ALTER TABLE public.booking_price_checks ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users view own booking price checks"
-  ON public.booking_price_checks FOR ALL
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
+REVOKE INSERT, UPDATE, DELETE ON public.booking_price_checks FROM authenticated, anon;
 
--- 6. Price-Drop Alerts
+CREATE POLICY "Users can read own booking price checks"
+  ON public.booking_price_checks FOR SELECT
+  TO authenticated
+  USING (auth.uid() = user_id);
+
+-- 6. Price-Drop Alerts: users can ONLY read and mark is_read; only service_role writes/deletes
 CREATE TABLE IF NOT EXISTS public.alerts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -240,7 +342,7 @@ CREATE TABLE IF NOT EXISTS public.alerts (
   original_inr NUMERIC(12, 2) NOT NULL,
   new_inr NUMERIC(12, 2) NOT NULL,
   gross_saving_inr NUMERIC(12, 2) NOT NULL,
-  cancellation_fee_inr NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  cancellation_fee_inr NUMERIC(12, 2),
   checked_ist TEXT NOT NULL,
   term_note TEXT NOT NULL,
   is_read BOOLEAN NOT NULL DEFAULT FALSE,
@@ -249,10 +351,53 @@ CREATE TABLE IF NOT EXISTS public.alerts (
 
 ALTER TABLE public.alerts ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users manage own alerts"
-  ON public.alerts FOR ALL
+REVOKE INSERT, UPDATE, DELETE ON public.alerts FROM authenticated, anon;
+GRANT UPDATE (is_read) ON public.alerts TO authenticated;
+
+CREATE POLICY "Users can read own alerts"
+  ON public.alerts FOR SELECT
+  TO authenticated
+  USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can mark own alerts read"
+  ON public.alerts FOR UPDATE
+  TO authenticated
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
+
+CREATE OR REPLACE FUNCTION public.guard_alert_updates()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF auth.role() IN ('authenticated', 'anon') THEN
+    IF NEW.user_id IS DISTINCT FROM OLD.user_id
+       OR NEW.booking_id IS DISTINCT FROM OLD.booking_id
+       OR NEW.booking_code IS DISTINCT FROM OLD.booking_code
+       OR NEW.hotel_name IS DISTINCT FROM OLD.hotel_name
+       OR NEW.hotel_slug IS DISTINCT FROM OLD.hotel_slug
+       OR NEW.original_source IS DISTINCT FROM OLD.original_source
+       OR NEW.new_source IS DISTINCT FROM OLD.new_source
+       OR NEW.original_inr IS DISTINCT FROM OLD.original_inr
+       OR NEW.new_inr IS DISTINCT FROM OLD.new_inr
+       OR NEW.gross_saving_inr IS DISTINCT FROM OLD.gross_saving_inr
+       OR NEW.cancellation_fee_inr IS DISTINCT FROM OLD.cancellation_fee_inr
+       OR NEW.checked_ist IS DISTINCT FROM OLD.checked_ist
+       OR NEW.term_note IS DISTINCT FROM OLD.term_note THEN
+      RAISE EXCEPTION 'Users may only update is_read on alerts'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_guard_alert_updates ON public.alerts;
+CREATE TRIGGER trg_guard_alert_updates
+  BEFORE UPDATE ON public.alerts
+  FOR EACH ROW EXECUTE FUNCTION public.guard_alert_updates();
 
 -- 7. Private Storage Bucket for Booking Confirmation PDFs
 INSERT INTO storage.buckets (id, name, public)
@@ -261,6 +406,7 @@ ON CONFLICT (id) DO NOTHING;
 
 CREATE POLICY "Users upload own booking documents"
   ON storage.objects FOR INSERT
+  TO authenticated
   WITH CHECK (
     bucket_id = 'booking-documents'
     AND auth.uid()::text = (storage.foldername(name))[1]
@@ -268,6 +414,7 @@ CREATE POLICY "Users upload own booking documents"
 
 CREATE POLICY "Users read own booking documents"
   ON storage.objects FOR SELECT
+  TO authenticated
   USING (
     bucket_id = 'booking-documents'
     AND auth.uid()::text = (storage.foldername(name))[1]
@@ -275,6 +422,7 @@ CREATE POLICY "Users read own booking documents"
 
 CREATE POLICY "Users delete own booking documents"
   ON storage.objects FOR DELETE
+  TO authenticated
   USING (
     bucket_id = 'booking-documents'
     AND auth.uid()::text = (storage.foldername(name))[1]

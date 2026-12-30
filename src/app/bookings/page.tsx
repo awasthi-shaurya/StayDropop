@@ -205,7 +205,9 @@ export default function MyBookingsPage() {
                   </td>
                   <td className="px-gutter-md py-gutter-md text-right tabular-nums">
                     {b.latestVerifiedInr === null ? (
-                      <span className="font-body text-body-sm text-outline">Paused</span>
+                      <span className="font-body text-body-sm text-outline">
+                        {b.status === "Paused" ? "Paused" : "Pending"}
+                      </span>
                     ) : (
                       <>
                         <span className="font-title text-title-md text-on-surface block">

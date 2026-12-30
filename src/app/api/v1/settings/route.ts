@@ -10,16 +10,29 @@ export async function GET() {
   const supabase = await createClient();
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (authError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [{ data: profile }, { data: prefs }] = await Promise.all([
-    supabase.from("profiles").select("*").eq("id", user.id).single(),
-    supabase.from("notification_preferences").select("*").eq("user_id", user.id).single(),
-  ]);
+  const [{ data: profile, error: profileErr }, { data: prefs, error: prefsErr }] =
+    await Promise.all([
+      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+      supabase
+        .from("notification_preferences")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+    ]);
+
+  if (profileErr || prefsErr) {
+    return NextResponse.json(
+      { error: profileErr?.message || prefsErr?.message || "Failed to load settings" },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({
     profile: profile ?? { full_name: user.email?.split("@")[0], email: user.email },
@@ -40,9 +53,10 @@ export async function PATCH(request: Request) {
   const supabase = await createClient();
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (authError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -75,26 +89,55 @@ export async function DELETE() {
   const supabase = await createClient();
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (authError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const admin = createAdminClient();
-  if (admin) {
-    const { error } = await admin.auth.admin.deleteUser(user.id);
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-  } else {
-    // Fallback if service-role key is absent: clear user rows & sign out
-    await supabase.from("bookings").delete().eq("user_id", user.id);
-    await supabase.from("saved_hotels").delete().eq("user_id", user.id);
-    await supabase.from("saved_searches").delete().eq("user_id", user.id);
-    await supabase.from("alerts").delete().eq("user_id", user.id);
-    await supabase.auth.signOut();
+  if (!admin) {
+    return NextResponse.json(
+      { error: "Server configuration error: SUPABASE_SERVICE_ROLE_KEY is required for account deletion." },
+      { status: 500 }
+    );
   }
 
+  // Delete any storage objects owned by this user first
+  const { data: files, error: listError } = await admin.storage
+    .from("booking-documents")
+    .list(user.id);
+
+  if (listError) {
+    return NextResponse.json(
+      { error: `Failed to inspect user documents: ${listError.message}` },
+      { status: 500 }
+    );
+  }
+
+  if (files && files.length > 0) {
+    const paths = files.map((f) => `${user.id}/${f.name}`);
+    const { error: removeError } = await admin.storage
+      .from("booking-documents")
+      .remove(paths);
+    if (removeError) {
+      return NextResponse.json(
+        { error: `Failed to delete user documents: ${removeError.message}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // Delete auth user (cascades to profiles, bookings, alerts, saved items, preferences)
+  const { error: deleteError } = await admin.auth.admin.deleteUser(user.id);
+  if (deleteError) {
+    return NextResponse.json(
+      { error: `Failed to delete account: ${deleteError.message}` },
+      { status: 500 }
+    );
+  }
+
+  await supabase.auth.signOut().catch(() => null);
   return NextResponse.json({ deleted: true });
 }

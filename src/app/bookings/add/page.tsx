@@ -20,7 +20,7 @@ export default function AddBookingPage() {
   const [roomCategory, setRoomCategory] = useState("Luxury Lake View Room");
   const [mealPlan, setMealPlan] = useState("Breakfast included");
   const [totalInr, setTotalInr] = useState("₹1,28,000");
-  const [cancelFee, setCancelFee] = useState("₹0 (Free cancellation until 11 Jan 2027)");
+  const [cancelFee, setCancelFee] = useState("");
   const [prefilledNote, setPrefilledNote] = useState("");
 
   const handlePrefill = () => {
@@ -290,13 +290,14 @@ export default function AddBookingPage() {
 
             <label className="flex flex-col gap-gutter-xs">
               <span className="font-label text-label-md text-secondary">
-                Cancellation fee (if known, ₹)
+                Cancellation fee (₹, leave blank if unknown)
               </span>
               <input
                 type="text"
                 value={cancelFee}
                 onChange={(e) => setCancelFee(e.target.value)}
-                className="w-full rounded-md bg-surface-container border border-outline-variant px-gutter-md py-gutter-sm text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                placeholder="Unknown (or 0 if free cancellation)"
+                className="w-full rounded-md bg-surface-container border border-outline-variant px-gutter-md py-gutter-sm text-body-md text-on-surface placeholder:text-outline tabular-nums focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               />
             </label>
           </div>

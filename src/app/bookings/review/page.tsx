@@ -16,7 +16,21 @@ function ReviewConfirmContent() {
   const room = params.get("room") || "Luxury Lake View Room";
   const meal = params.get("meal") || "Breakfast included";
   const total = params.get("total") || "₹1,28,000";
-  const cancel = params.get("cancel") || "₹0 until 11 Jan 2027";
+  const rawCancel = params.get("cancel") ?? "";
+  const trimmedCancel = rawCancel.trim();
+  const parsedCancelFee: number | null =
+    trimmedCancel === ""
+      ? null
+      : Number.isFinite(Number(trimmedCancel.replace(/[^\d.]/g, ""))) &&
+        trimmedCancel.replace(/[^\d.]/g, "") !== ""
+      ? Number(trimmedCancel.replace(/[^\d.]/g, ""))
+      : null;
+  const cancelDisplay =
+    parsedCancelFee === null
+      ? "Unknown"
+      : parsedCancelFee === 0
+      ? "₹0 (Free cancellation)"
+      : `₹${parsedCancelFee.toLocaleString("en-IN")}`;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,7 +56,8 @@ function ReviewConfirmContent() {
           roomCategory: room,
           mealPlan: meal,
           bookedInr: numericTotal,
-          cancellationNote: cancel,
+          cancellationFeeInr: parsedCancelFee,
+          cancellationNote: cancelDisplay,
         }),
       });
       if (!res.ok) {
@@ -108,7 +123,9 @@ function ReviewConfirmContent() {
           </div>
           <div className="rounded-md bg-surface-container/60 border border-outline-variant p-gutter-md">
             <dt className="font-label text-label-sm text-outline">Cancellation cost</dt>
-            <dd className="font-title text-title-md text-on-surface tabular-nums">{cancel}</dd>
+            <dd className="font-title text-title-md text-on-surface tabular-nums">
+              {cancelDisplay}
+            </dd>
           </div>
         </dl>
 

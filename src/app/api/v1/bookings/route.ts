@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { TRACKED_BOOKINGS } from "@/data/staydrop";
 
@@ -49,6 +49,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const admin = createAdminClient();
+  if (!admin) {
+    return NextResponse.json(
+      { error: "Server configuration error: SUPABASE_SERVICE_ROLE_KEY is missing." },
+      { status: 500 }
+    );
+  }
+
   const body = await request.json();
   const {
     hotelName,
@@ -64,8 +72,13 @@ export async function POST(request: Request) {
     documentPath,
   } = body;
 
-  if (!hotelName || !bookedSource || !checkinDate || !checkoutDate || !bookedInr) {
+  if (!hotelName || !bookedSource || !checkinDate || !checkoutDate || bookedInr == null) {
     return NextResponse.json({ error: "Missing required booking fields" }, { status: 422 });
+  }
+
+  const parsedBookedInr = Number(bookedInr);
+  if (!Number.isFinite(parsedBookedInr) || parsedBookedInr <= 0) {
+    return NextResponse.json({ error: "Invalid booked total" }, { status: 422 });
   }
 
   const start = new Date(checkinDate);
@@ -76,6 +89,16 @@ export async function POST(request: Request) {
       { error: "Check-out date must be after check-in date" },
       { status: 422 }
     );
+  }
+
+  // Unknown cancellation fee must be NULL; real 0 stays 0.
+  let normalizedCancelFee: number | null = null;
+  if (cancellationFeeInr !== undefined && cancellationFeeInr !== null && cancellationFeeInr !== "") {
+    const num = Number(cancellationFeeInr);
+    if (!Number.isFinite(num) || num < 0) {
+      return NextResponse.json({ error: "Invalid cancellation fee" }, { status: 422 });
+    }
+    normalizedCancelFee = num;
   }
 
   const bookingCode = `SD-IN-${Math.floor(10000 + Math.random() * 90000)}`;
@@ -95,31 +118,44 @@ export async function POST(request: Request) {
       room_category: roomCategory || "Standard Room",
       meal_plan: mealPlan || "Breakfast included",
       booked_source: bookedSource,
-      booked_inr: Number(bookedInr),
-      latest_verified_inr: Number(bookedInr),
-      cancellation_fee_inr: cancellationFeeInr ? Number(cancellationFeeInr) : 0,
-      cancellation_note: cancellationNote || "Check provider cancellation terms",
+      booked_inr: parsedBookedInr,
+      latest_verified_inr: null,
+      cancellation_fee_inr: normalizedCancelFee,
+      cancellation_note: cancellationNote || (normalizedCancelFee === null ? "Unknown" : null),
       status: "Active",
-      last_check_ist: "Baseline recorded",
+      last_check_ist: "Pending 18:00 IST",
       next_check_ist: "18:00 IST",
       document_path: documentPath || null,
     })
     .select()
     .single();
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error || !booking) {
+    return NextResponse.json(
+      { error: error?.message ?? "Failed to create booking" },
+      { status: 500 }
+    );
   }
 
-  await supabase.from("booking_price_checks").insert({
+  // Server-owned write via admin client after verifying user & ownership
+  const { error: checkError } = await admin.from("booking_price_checks").insert({
     booking_id: booking.id,
     user_id: user.id,
     timestamp_ist: "Baseline · IST",
     lowest_exact_source: bookedSource,
-    full_stay_inr: Number(bookedInr),
+    full_stay_inr: parsedBookedInr,
     variance_label: "₹0 (Baseline)",
     is_drop: false,
   });
+
+  if (checkError) {
+    // Roll back booking so state remains consistent
+    await admin.from("bookings").delete().eq("id", booking.id).eq("user_id", user.id);
+    return NextResponse.json(
+      { error: `Failed to record initial price check: ${checkError.message}` },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({ booking }, { status: 201 });
 }

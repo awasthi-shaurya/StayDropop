@@ -17,6 +17,7 @@ export default function SettingsPage() {
   const [whatsappEnabled, setWhatsappEnabled] = useState(false);
   const [whatsappPhone, setWhatsappPhone] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -65,12 +66,18 @@ export default function SettingsPage() {
   };
 
   const handleDeleteAccount = async () => {
+    setDeleteError(null);
     if (!deleteConfirm) {
       setDeleteConfirm(true);
       return;
     }
     if (isSupabaseConfigured()) {
-      await fetch("/api/v1/settings", { method: "DELETE" }).catch(() => null);
+      const res = await fetch("/api/v1/settings", { method: "DELETE" });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        setDeleteError(payload.error || "Failed to delete account.");
+        return;
+      }
     }
     router.push("/");
     router.refresh();
@@ -242,6 +249,9 @@ export default function SettingsPage() {
                 ? "Click again to permanently erase all tracked bookings and IST history."
                 : "Permanently remove your tracked bookings, price history, and alert preferences."}
             </p>
+            {deleteError && (
+              <p className="font-body text-body-sm text-danger mt-1">{deleteError}</p>
+            )}
           </div>
           <LiquidButton
             variant="destructive"
