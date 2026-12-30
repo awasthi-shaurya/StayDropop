@@ -1,16 +1,80 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
 import { AppFooter } from "@/components/AppFooter";
 import { LiquidButton } from "@/components/ui/liquid-button";
+import { createClient } from "@/lib/supabase/client";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export default function SettingsPage() {
+  const router = useRouter();
+  const [fullName, setFullName] = useState("Ananya Sharma");
+  const [email, setEmail] = useState("ananya.sharma@domain.in");
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [inAppAlerts, setInAppAlerts] = useState(true);
   const [whatsappEnabled, setWhatsappEnabled] = useState(false);
   const [whatsappPhone, setWhatsappPhone] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    fetch("/api/v1/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        if (data.profile?.full_name) setFullName(data.profile.full_name);
+        if (data.profile?.email) setEmail(data.profile.email);
+        if (data.preferences) {
+          setEmailAlerts(Boolean(data.preferences.email_enabled));
+          setInAppAlerts(Boolean(data.preferences.in_app_enabled));
+          setWhatsappEnabled(Boolean(data.preferences.whatsapp_enabled));
+          setWhatsappPhone(data.preferences.whatsapp_phone || "");
+        }
+      })
+      .catch(() => null);
+  }, []);
+
+  const persistPreferences = async (next: {
+    emailEnabled: boolean;
+    inAppEnabled: boolean;
+    whatsappEnabled: boolean;
+    whatsappPhone: string;
+  }) => {
+    if (!isSupabaseConfigured()) return;
+    await fetch("/api/v1/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(next),
+    })
+      .then((r) => {
+        if (r.ok) setSavedMessage("Preferences saved.");
+      })
+      .catch(() => null);
+  };
+
+  const handleSignOut = async () => {
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    }
+    router.push("/sign-in");
+    router.refresh();
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!deleteConfirm) {
+      setDeleteConfirm(true);
+      return;
+    }
+    if (isSupabaseConfigured()) {
+      await fetch("/api/v1/settings", { method: "DELETE" }).catch(() => null);
+    }
+    router.push("/");
+    router.refresh();
+  };
 
   return (
     <>
@@ -29,19 +93,34 @@ export default function SettingsPage() {
         {/* Identity Block */}
         <section className="rounded-lg bg-surface/45 backdrop-blur-md border border-outline-variant p-gutter-lg flex items-center justify-between gap-gutter-md">
           <div>
-            <h2 className="font-headline text-headline-sm text-on-surface">Ananya Sharma</h2>
+            <h2 className="font-headline text-headline-sm text-on-surface">{fullName}</h2>
             <p className="font-body text-body-sm text-secondary">
-              ananya.sharma@domain.in · India (IST · ₹)
+              {email} · India (IST · ₹)
             </p>
           </div>
-          <span className="rounded-full bg-surface-container border border-outline-variant px-gutter-md py-gutter-xs font-label text-label-sm text-secondary">
-            Verified account
-          </span>
+          <div className="flex items-center gap-gutter-sm">
+            <span className="rounded-full bg-surface-container border border-outline-variant px-gutter-md py-gutter-xs font-label text-label-sm text-secondary">
+              Verified account
+            </span>
+            <LiquidButton
+              variant="default"
+              size="sm"
+              onClick={handleSignOut}
+              className="font-label text-label-sm"
+            >
+              Sign out
+            </LiquidButton>
+          </div>
         </section>
 
         {/* Notification Channels */}
         <section className="rounded-lg bg-surface/45 backdrop-blur-md border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
-          <h2 className="font-headline text-headline-md text-on-surface">Alert channels</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-headline text-headline-md text-on-surface">Alert channels</h2>
+            {savedMessage && (
+              <span className="font-label text-label-sm text-verified">{savedMessage}</span>
+            )}
+          </div>
 
           <label className="flex items-center justify-between gap-gutter-md py-gutter-sm border-b border-outline-variant cursor-pointer">
             <div>
@@ -53,7 +132,16 @@ export default function SettingsPage() {
             <input
               type="checkbox"
               checked={emailAlerts}
-              onChange={(e) => setEmailAlerts(e.target.checked)}
+              onChange={(e) => {
+                const v = e.target.checked;
+                setEmailAlerts(v);
+                persistPreferences({
+                  emailEnabled: v,
+                  inAppEnabled: inAppAlerts,
+                  whatsappEnabled,
+                  whatsappPhone,
+                });
+              }}
               className="rounded bg-surface-container border-outline-variant text-primary focus:ring-primary h-5 w-5"
             />
           </label>
@@ -68,7 +156,16 @@ export default function SettingsPage() {
             <input
               type="checkbox"
               checked={inAppAlerts}
-              onChange={(e) => setInAppAlerts(e.target.checked)}
+              onChange={(e) => {
+                const v = e.target.checked;
+                setInAppAlerts(v);
+                persistPreferences({
+                  emailEnabled: emailAlerts,
+                  inAppEnabled: v,
+                  whatsappEnabled,
+                  whatsappPhone,
+                });
+              }}
               className="rounded bg-surface-container border-outline-variant text-primary focus:ring-primary h-5 w-5"
             />
           </label>
@@ -87,14 +184,23 @@ export default function SettingsPage() {
               <input
                 type="checkbox"
                 checked={whatsappEnabled}
-                onChange={(e) => setWhatsappEnabled(e.target.checked)}
+                onChange={(e) => {
+                  const v = e.target.checked;
+                  setWhatsappEnabled(v);
+                  persistPreferences({
+                    emailEnabled: emailAlerts,
+                    inAppEnabled: inAppAlerts,
+                    whatsappEnabled: v,
+                    whatsappPhone,
+                  });
+                }}
                 className="rounded bg-surface-container border-outline-variant text-primary focus:ring-primary h-5 w-5"
               />
             </label>
 
             {whatsappEnabled && (
-              <div className="rounded-md bg-surface-container/80 border border-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
-                <label className="flex flex-col gap-gutter-xs">
+              <div className="rounded-md bg-surface-container/80 border border-outline-variant p-gutter-md flex flex-col sm:flex-row sm:items-end gap-gutter-md">
+                <label className="flex-1 flex flex-col gap-gutter-xs">
                   <span className="font-label text-label-md text-secondary">
                     Indian mobile number (+91)
                   </span>
@@ -107,6 +213,21 @@ export default function SettingsPage() {
                     className="w-full max-w-xs rounded-md bg-surface border border-outline-variant px-gutter-md py-gutter-sm text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   />
                 </label>
+                <LiquidButton
+                  variant="default"
+                  size="sm"
+                  onClick={() =>
+                    persistPreferences({
+                      emailEnabled: emailAlerts,
+                      inAppEnabled: inAppAlerts,
+                      whatsappEnabled,
+                      whatsappPhone,
+                    })
+                  }
+                  className="font-label text-label-sm w-fit"
+                >
+                  Save number
+                </LiquidButton>
               </div>
             )}
           </div>
@@ -118,17 +239,17 @@ export default function SettingsPage() {
             <h2 className="font-headline text-headline-sm text-danger">Delete account</h2>
             <p className="font-body text-body-sm text-outline">
               {deleteConfirm
-                ? "Are you sure? All tracked bookings and IST history will be permanently erased."
+                ? "Click again to permanently erase all tracked bookings and IST history."
                 : "Permanently remove your tracked bookings, price history, and alert preferences."}
             </p>
           </div>
           <LiquidButton
             variant="destructive"
             size="sm"
-            onClick={() => setDeleteConfirm((prev) => !prev)}
+            onClick={handleDeleteAccount}
             className="font-label text-label-md shrink-0 w-fit"
           >
-            {deleteConfirm ? "Cancel deletion" : "Delete account"}
+            {deleteConfirm ? "Confirm deletion" : "Delete account"}
           </LiquidButton>
         </section>
       </main>

@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { AppFooter } from "@/components/AppFooter";
 import { LiquidButton } from "@/components/ui/liquid-button";
 import { HOTELS, INITIAL_SAVED_SEARCHES, formatInr } from "@/data/staydrop";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 const INITIAL_SAVED_SLUGS = [
   "taj-lake-palace-udaipur",
@@ -17,6 +18,36 @@ export default function SavedItemsPage() {
   const router = useRouter();
   const [savedSlugs, setSavedSlugs] = useState<string[]>(INITIAL_SAVED_SLUGS);
   const [savedSearches, setSavedSearches] = useState(INITIAL_SAVED_SEARCHES);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    fetch("/api/v1/saved")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        if (Array.isArray(data.savedSlugs)) setSavedSlugs(data.savedSlugs);
+        if (Array.isArray(data.savedSearches)) setSavedSearches(data.savedSearches);
+      })
+      .catch(() => null);
+  }, []);
+
+  const handleRemoveHotel = async (slug: string) => {
+    setSavedSlugs((prev) => prev.filter((s) => s !== slug));
+    if (isSupabaseConfigured()) {
+      await fetch(`/api/v1/saved?hotelSlug=${encodeURIComponent(slug)}`, {
+        method: "DELETE",
+      }).catch(() => null);
+    }
+  };
+
+  const handleRemoveSearch = async (id: string) => {
+    setSavedSearches((prev) => prev.filter((s) => s.id !== id));
+    if (isSupabaseConfigured()) {
+      await fetch(`/api/v1/saved?searchId=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }).catch(() => null);
+    }
+  };
 
   const bookmarkedHotels = HOTELS.filter((h) => savedSlugs.includes(h.slug));
 
@@ -77,9 +108,7 @@ export default function SavedItemsPage() {
                       </LiquidButton>
                       <button
                         type="button"
-                        onClick={() =>
-                          setSavedSlugs((prev) => prev.filter((s) => s !== hotel.slug))
-                        }
+                        onClick={() => handleRemoveHotel(hotel.slug)}
                         className="font-label text-label-sm text-outline hover:text-danger cursor-pointer"
                       >
                         Remove
@@ -123,9 +152,7 @@ export default function SavedItemsPage() {
                     </LiquidButton>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSavedSearches((prev) => prev.filter((s) => s.id !== item.id))
-                      }
+                      onClick={() => handleRemoveSearch(item.id)}
                       className="font-label text-label-sm text-outline hover:text-danger cursor-pointer"
                     >
                       Remove

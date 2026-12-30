@@ -5,11 +5,32 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LiquidButton } from "@/components/ui/liquid-button";
 import { TrackedBooking, formatInr } from "@/data/staydrop";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export function BookingDetailsClient({ booking }: { booking: TrackedBooking }) {
   const router = useRouter();
   const [status, setStatus] = useState<TrackedBooking["status"]>(booking.status);
   const [deleted, setDeleted] = useState(false);
+
+  const handleStatusChange = async (nextStatus: TrackedBooking["status"]) => {
+    setStatus(nextStatus);
+    if (isSupabaseConfigured()) {
+      await fetch(`/api/v1/bookings/${booking.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      }).catch(() => null);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (isSupabaseConfigured()) {
+      await fetch(`/api/v1/bookings/${booking.id}`, {
+        method: "DELETE",
+      }).catch(() => null);
+    }
+    setDeleted(true);
+  };
 
   return (
     <main className="flex-1 pt-24 pb-section px-gutter-md md:px-page-margin max-w-6xl mx-auto w-full flex flex-col gap-gutter-lg">
@@ -42,7 +63,6 @@ export function BookingDetailsClient({ booking }: { booking: TrackedBooking }) {
         </section>
       ) : (
         <>
-          {/* Booking Header & Lifecycle Controls */}
           <section className="rounded-xl bg-surface/45 backdrop-blur-md border border-outline-variant p-gutter-lg flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-lg">
             <div className="flex flex-col gap-gutter-xs">
               <div className="flex flex-wrap items-center gap-gutter-sm">
@@ -69,7 +89,9 @@ export function BookingDetailsClient({ booking }: { booking: TrackedBooking }) {
               <LiquidButton
                 variant="default"
                 size="sm"
-                onClick={() => setStatus((s) => (s === "Paused" ? "Active" : "Paused"))}
+                onClick={() =>
+                  handleStatusChange(status === "Paused" ? "Active" : "Paused")
+                }
                 className="font-label text-label-md"
               >
                 {status === "Paused" ? "Resume" : "Pause"}
@@ -77,7 +99,7 @@ export function BookingDetailsClient({ booking }: { booking: TrackedBooking }) {
               <LiquidButton
                 variant="default"
                 size="sm"
-                onClick={() => setStatus("Completed")}
+                onClick={() => handleStatusChange("Completed")}
                 className="font-label text-label-md"
               >
                 Stop tracking
@@ -85,7 +107,7 @@ export function BookingDetailsClient({ booking }: { booking: TrackedBooking }) {
               <LiquidButton
                 variant="destructive"
                 size="sm"
-                onClick={() => setDeleted(true)}
+                onClick={handleDelete}
                 className="font-label text-label-md"
               >
                 Delete
@@ -93,7 +115,6 @@ export function BookingDetailsClient({ booking }: { booking: TrackedBooking }) {
             </div>
           </section>
 
-          {/* Latest Source Matches */}
           {booking.latestMatches.length > 0 && (
             <section className="flex flex-col gap-gutter-sm">
               <h2 className="font-headline text-headline-md text-on-surface">
@@ -129,7 +150,6 @@ export function BookingDetailsClient({ booking }: { booking: TrackedBooking }) {
             </section>
           )}
 
-          {/* IST Price-Check History Table */}
           <section className="flex flex-col gap-gutter-sm">
             <h2 className="font-headline text-headline-md text-on-surface">
               IST price-check history

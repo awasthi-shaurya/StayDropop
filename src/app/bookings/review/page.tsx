@@ -1,19 +1,63 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { LiquidButton } from "@/components/ui/liquid-button";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 function ReviewConfirmContent() {
   const router = useRouter();
   const params = useSearchParams();
   const hotel = params.get("hotel") || "Taj Lake Palace, Udaipur";
   const source = params.get("source") || "MakeMyTrip";
+  const checkin = params.get("checkin") || "2027-01-14";
+  const checkout = params.get("checkout") || "2027-01-17";
   const room = params.get("room") || "Luxury Lake View Room";
   const meal = params.get("meal") || "Breakfast included";
   const total = params.get("total") || "₹1,28,000";
   const cancel = params.get("cancel") || "₹0 until 11 Jan 2027";
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleConfirm = async () => {
+    if (!isSupabaseConfigured()) {
+      router.push("/dashboard");
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    const numericTotal = Number(total.replace(/[^\d.]/g, "")) || 128000;
+
+    try {
+      const res = await fetch("/api/v1/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hotelName: hotel,
+          bookedSource: source,
+          checkinDate: checkin,
+          checkoutDate: checkout,
+          roomCategory: room,
+          mealPlan: meal,
+          bookedInr: numericTotal,
+          cancellationNote: cancel,
+        }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        setError(payload.error || "Failed to save booking.");
+        setSubmitting(false);
+        return;
+      }
+      router.push("/dashboard");
+      router.refresh();
+    } catch {
+      setError("Network error while saving booking.");
+      setSubmitting(false);
+    }
+  };
 
   return (
     <main className="flex-1 pt-24 pb-section px-gutter-md md:px-page-margin max-w-3xl mx-auto w-full flex flex-col gap-gutter-lg">
@@ -26,6 +70,12 @@ function ReviewConfirmContent() {
         </p>
       </div>
 
+      {error && (
+        <div className="rounded-md bg-warning-container text-on-warning-container p-gutter-md font-body text-body-sm">
+          {error}
+        </div>
+      )}
+
       <section className="rounded-xl bg-surface/45 backdrop-blur-md border border-outline-variant p-gutter-lg md:p-gutter-xl flex flex-col gap-gutter-lg">
         <div className="flex items-start justify-between gap-gutter-md border-b border-outline-variant pb-gutter-md">
           <div>
@@ -33,7 +83,7 @@ function ReviewConfirmContent() {
             <p className="font-body text-body-md text-secondary">Booked via {source}</p>
           </div>
           <span className="font-mono text-mono-md text-secondary bg-surface-container border border-outline-variant rounded-full px-gutter-md py-gutter-xs">
-            SD-IN-88412
+            NEW BASELINE
           </span>
         </div>
 
@@ -41,7 +91,7 @@ function ReviewConfirmContent() {
           <div className="rounded-md bg-surface-container/60 border border-outline-variant p-gutter-md">
             <dt className="font-label text-label-sm text-outline">Stay dates</dt>
             <dd className="font-title text-title-md text-on-surface tabular-nums">
-              14–17 Jan 2027 (3 nights)
+              {checkin} – {checkout}
             </dd>
           </div>
           <div className="rounded-md bg-surface-container/60 border border-outline-variant p-gutter-md">
@@ -83,10 +133,11 @@ function ReviewConfirmContent() {
           <LiquidButton
             variant="default"
             size="default"
-            onClick={() => router.push("/dashboard")}
+            disabled={submitting}
+            onClick={handleConfirm}
             className="font-label text-label-lg"
           >
-            Start IST monitoring
+            {submitting ? "Saving..." : "Start IST monitoring"}
           </LiquidButton>
         </div>
       </section>

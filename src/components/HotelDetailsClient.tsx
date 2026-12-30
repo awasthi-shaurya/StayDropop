@@ -4,9 +4,25 @@ import Link from "next/link";
 import { useState } from "react";
 import { LiquidButton } from "@/components/ui/liquid-button";
 import { HotelListing, formatInr } from "@/data/staydrop";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export function HotelDetailsClient({ hotel }: { hotel: HotelListing }) {
   const [saved, setSaved] = useState(false);
+
+  const toggleSave = async () => {
+    const next = !saved;
+    setSaved(next);
+    if (isSupabaseConfigured()) {
+      await fetch(
+        next ? "/api/v1/saved" : `/api/v1/saved?hotelSlug=${encodeURIComponent(hotel.slug)}`,
+        {
+          method: next ? "POST" : "DELETE",
+          headers: next ? { "Content-Type": "application/json" } : undefined,
+          body: next ? JSON.stringify({ hotelSlug: hotel.slug }) : undefined,
+        }
+      ).catch(() => null);
+    }
+  };
 
   return (
     <main className="flex-1 pt-24 pb-section px-gutter-md md:px-page-margin max-w-6xl mx-auto w-full flex flex-col gap-gutter-lg">
@@ -44,7 +60,7 @@ export function HotelDetailsClient({ hotel }: { hotel: HotelListing }) {
                 type="button"
                 aria-label={saved ? "Remove saved hotel" : "Save hotel"}
                 aria-pressed={saved}
-                onClick={() => setSaved((s) => !s)}
+                onClick={toggleSave}
                 className={
                   saved
                     ? "inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary text-on-primary border border-primary transition-colors duration-gold-fill cursor-pointer"

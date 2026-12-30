@@ -3,13 +3,35 @@
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { LiquidButton } from "@/components/ui/liquid-button";
+import { createClient } from "@/lib/supabase/client";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export default function PasswordRecoveryPage() {
   const [email, setEmail] = useState("ananya.sharma@domain.in");
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setError(null);
+
+    if (!isSupabaseConfigured()) {
+      setSubmittedEmail(email);
+      return;
+    }
+
+    setLoading(true);
+    const supabase = createClient();
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/auth/callback?next=/settings`,
+    });
+    setLoading(false);
+
+    if (resetError) {
+      setError(resetError.message);
+      return;
+    }
     setSubmittedEmail(email);
   };
 
@@ -41,6 +63,12 @@ export default function PasswordRecoveryPage() {
             </p>
           </div>
 
+          {error && (
+            <div className="rounded-md bg-warning-container text-on-warning-container p-gutter-sm font-body text-body-sm">
+              {error}
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md">
             <label className="flex flex-col gap-gutter-xs">
               <span className="font-label text-label-md text-secondary">Account email</span>
@@ -57,9 +85,10 @@ export default function PasswordRecoveryPage() {
               type="submit"
               variant="default"
               size="default"
+              disabled={loading}
               className="w-full font-label text-label-lg"
             >
-              Send magic link &amp; reset instructions
+              {loading ? "Sending..." : "Send magic link & reset instructions"}
             </LiquidButton>
           </form>
 

@@ -2,25 +2,60 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { AppFooter } from "@/components/AppFooter";
 import { LiquidButton } from "@/components/ui/liquid-button";
 import { TRACKED_BOOKINGS, TrackedBooking, formatInr } from "@/data/staydrop";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 type TabStatus = TrackedBooking["status"];
 
 export default function DashboardPage() {
   const router = useRouter();
+  const [bookings, setBookings] = useState<TrackedBooking[]>(TRACKED_BOOKINGS);
   const [activeTab, setActiveTab] = useState<TabStatus>("Active");
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    fetch("/api/v1/bookings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.bookings)) return;
+        const mapped: TrackedBooking[] = data.bookings.map((row: Record<string, unknown>) => ({
+          id: String(row.booking_code || row.id),
+          hotelSlug: String(row.hotel_slug || ""),
+          hotelName: String(row.hotel_name || ""),
+          stayDates: String(row.stay_dates || ""),
+          nights: Number(row.nights || 1),
+          roomCategory: String(row.room_category || ""),
+          mealPlan: String(row.meal_plan || ""),
+          bookedSource: String(row.booked_source || ""),
+          bookedInr: Number(row.booked_inr || 0),
+          latestVerifiedInr: row.latest_verified_inr != null ? Number(row.latest_verified_inr) : null,
+          status: (row.status as TrackedBooking["status"]) || "Active",
+          lastCheckIst: String(row.last_check_ist || "Pending"),
+          nextCheckIst: String(row.next_check_ist || "18:00 IST"),
+          cancellationNote: String(row.cancellation_note || ""),
+          dropInr: row.drop_inr != null ? Number(row.drop_inr) : undefined,
+          savedInr: row.saved_inr != null ? Number(row.saved_inr) : undefined,
+          isDelayed: Boolean(row.is_delayed),
+          delayMessage: row.delay_message ? String(row.delay_message) : undefined,
+          latestMatches: [],
+          history: [],
+        }));
+        setBookings(mapped);
+      })
+      .catch(() => null);
+  }, []);
 
   const grouped = useMemo(
     () => ({
-      Active: TRACKED_BOOKINGS.filter((b) => b.status === "Active"),
-      Paused: TRACKED_BOOKINGS.filter((b) => b.status === "Paused"),
-      Completed: TRACKED_BOOKINGS.filter((b) => b.status === "Completed"),
+      Active: bookings.filter((b) => b.status === "Active"),
+      Paused: bookings.filter((b) => b.status === "Paused"),
+      Completed: bookings.filter((b) => b.status === "Completed"),
     }),
-    []
+    [bookings]
   );
 
   const items = grouped[activeTab];

@@ -1,32 +1,89 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { AppFooter } from "@/components/AppFooter";
 import { LiquidButton } from "@/components/ui/liquid-button";
 import { TRACKED_BOOKINGS, TrackedBooking, formatInr } from "@/data/staydrop";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 type StatusFilter = "all" | TrackedBooking["status"];
 
+interface SupabaseBookingRow {
+  id: string;
+  booking_code: string;
+  hotel_slug: string;
+  hotel_name: string;
+  stay_dates: string;
+  nights: number;
+  room_category: string;
+  meal_plan: string;
+  booked_source: string;
+  booked_inr: number;
+  latest_verified_inr: number | null;
+  status: TrackedBooking["status"];
+  last_check_ist: string;
+  next_check_ist: string;
+  cancellation_note: string | null;
+  drop_inr: number | null;
+  saved_inr: number | null;
+  is_delayed: boolean;
+  delay_message: string | null;
+}
+
 export default function MyBookingsPage() {
   const router = useRouter();
+  const [bookings, setBookings] = useState<TrackedBooking[]>(TRACKED_BOOKINGS);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    fetch("/api/v1/bookings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.bookings)) return;
+        const mapped: TrackedBooking[] = data.bookings.map((row: SupabaseBookingRow) => ({
+          id: row.booking_code || row.id,
+          hotelSlug: row.hotel_slug,
+          hotelName: row.hotel_name,
+          stayDates: row.stay_dates,
+          nights: row.nights,
+          roomCategory: row.room_category,
+          mealPlan: row.meal_plan,
+          bookedSource: row.booked_source,
+          bookedInr: Number(row.booked_inr),
+          latestVerifiedInr: row.latest_verified_inr !== null ? Number(row.latest_verified_inr) : null,
+          status: row.status,
+          lastCheckIst: row.last_check_ist,
+          nextCheckIst: row.next_check_ist,
+          cancellationNote: row.cancellation_note || "",
+          dropInr: row.drop_inr ? Number(row.drop_inr) : undefined,
+          savedInr: row.saved_inr ? Number(row.saved_inr) : undefined,
+          isDelayed: row.is_delayed,
+          delayMessage: row.delay_message || undefined,
+          latestMatches: [],
+          history: [],
+        }));
+        setBookings(mapped);
+      })
+      .catch(() => null);
+  }, []);
+
   const counts = useMemo(
     () => ({
-      all: TRACKED_BOOKINGS.length,
-      Active: TRACKED_BOOKINGS.filter((b) => b.status === "Active").length,
-      Paused: TRACKED_BOOKINGS.filter((b) => b.status === "Paused").length,
-      Completed: TRACKED_BOOKINGS.filter((b) => b.status === "Completed").length,
+      all: bookings.length,
+      Active: bookings.filter((b) => b.status === "Active").length,
+      Paused: bookings.filter((b) => b.status === "Paused").length,
+      Completed: bookings.filter((b) => b.status === "Completed").length,
     }),
-    []
+    [bookings]
   );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return TRACKED_BOOKINGS.filter((b) => {
+    return bookings.filter((b) => {
       const matchStatus = statusFilter === "all" || b.status === statusFilter;
       const matchText =
         !q ||
@@ -35,7 +92,7 @@ export default function MyBookingsPage() {
         b.bookedSource.toLowerCase().includes(q);
       return matchStatus && matchText;
     });
-  }, [search, statusFilter]);
+  }, [bookings, search, statusFilter]);
 
   return (
     <>
